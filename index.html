@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=20261124_week_planning">
+  <link rel="stylesheet" href="styles.css?v=20261201_valuta_corsia">
 </head>
 
 <body>
@@ -191,10 +191,13 @@
         <button type="button" class="sub-nav-pill active" data-subtab="subtab-schede">
           📖 Schemario Ufficiale
         </button>
-        <button type="button" class="sub-nav-pill" data-subtab="subtab-valuta">
-          📝 Valuta Allievo
+        <button type="button" class="sub-nav-pill" data-subtab="subtab-valuta-gruppo">
+          👥 Valuta Corsia (Gruppo)
         </button>
-        <button type="button" class="sub-nav-pill" data-subtab="subtab-stats">
+        <button type="button" class="sub-nav-pill" data-subtab="subtab-valuta">
+          👤 Valuta Singolo
+        </button>
+        <button type="button" class="sub-nav-pill" data-subtab="subtab-stats" id="subtab-pill-stats" style="display: none;">
           📊 Storico & Statistiche <span id="badge-eval-count" class="badge-count">0</span>
         </button>
       </div>
@@ -245,12 +248,148 @@
         <div id="brevetti-list" class="cards-list"></div>
       </div>
 
-      <!-- SOTTO-SCHEDA 2: NUOVA VALUTAZIONE ALLIEVO -->
+      <!-- SOTTO-SCHEDA 2: VALUTAZIONE DI GRUPPO / CORSIA (MATRICE INTERATTIVA) -->
+      <div id="subtab-valuta-gruppo" class="subtab-content hidden">
+        <div class="eval-form-card">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+            <div>
+              <div class="section-pill-tag">👥 Modalità Corsia Completa</div>
+              <h3 style="font-size: 17px; font-weight: 800; margin: 4px 0 2px; color: var(--text);">
+                Matrice Valutazioni Brevetto di Corsia
+              </h3>
+              <p style="font-size: 12px; color: var(--text-muted); margin: 0;">
+                Scegli il brevetto, scrivi o incolla i nomi dei bambini della corsia e valuta tutti insieme con un solo clic.
+              </p>
+            </div>
+            <div class="author-certified-box" style="padding: 6px 12px;">
+              <span id="gruppo-evaluator-avatar" class="mini-avatar" style="width: 22px; height: 22px; font-size: 11px;">👤</span>
+              <span id="gruppo-evaluator-name" style="font-weight: 800; font-size: 12px;">Istruttore</span>
+              <span class="badge badge-positive" style="font-size: 9px; margin-left: auto;">✓ Certificato</span>
+            </div>
+          </div>
+
+          <!-- PASSO 1: CONFIGURAZIONE SESSIONE CORSIA -->
+          <div class="corsia-config-box" style="background: var(--surface-alt); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; margin-bottom: 16px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 12px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="gruppo-livello-select">🏅 Brevetto / Livello</label>
+                <select id="gruppo-livello-select" class="form-control" style="font-weight: 700;">
+                  <option value="liv_tarta">🐢 1° Tartarughe Marine</option>
+                  <option value="liv_delf">🐬 2° Delfini</option>
+                  <option value="liv_2corsia">🏊 3° 2 Corsia (Avanzate)</option>
+                </select>
+              </div>
+
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="gruppo-data">📅 Data Valutazione</label>
+                <input type="date" id="gruppo-data" class="form-control">
+              </div>
+
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="gruppo-corsia-riferimento">📍 Corsia / Gruppo (opzionale)</label>
+                <input type="text" id="gruppo-corsia-riferimento" class="form-control" placeholder="es. Corsia 1 Bassa · Lunedì 17:00">
+              </div>
+            </div>
+
+            <!-- INSERIMENTO NOMI BAMBINI -->
+            <div class="form-group" style="margin-bottom: 10px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <label class="form-label" for="gruppo-nomi-input" style="margin-bottom: 0;">
+                  👶 Nomi dei Bambini della Corsia:
+                </label>
+                <span style="font-size: 11px; color: var(--text-muted);">
+                  (Incolla o scrivi i nomi separati da a capo o virgola)
+                </span>
+              </div>
+              <textarea id="gruppo-nomi-input" class="form-control" rows="3" placeholder="es.&#10;Marco Rossi&#10;Sofia Bianchi&#10;Leonardo Esposito&#10;Giulia Ferrari&#10;Matteo Colombo"></textarea>
+            </div>
+
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; align-items: center;">
+              <div style="display: flex; gap: 8px;">
+                <button type="button" id="btn-genera-griglia" class="btn btn-primary btn-sm">
+                  ⚡ Genera Griglia di Valutazione
+                </button>
+                <button type="button" id="btn-svuota-nomi" class="btn btn-outline btn-sm">
+                  🗑️ Svuota
+                </button>
+              </div>
+              <span id="gruppo-contatore-nomi" style="font-size: 12px; font-weight: 700; color: var(--text-muted);">
+                0 allievi individuati
+              </span>
+            </div>
+          </div>
+
+          <!-- PASSO 2: CONTENITORE DELLA MATRICE / TABELLA -->
+          <div id="gruppo-griglia-container" class="hidden">
+            <!-- BARRA STRUMENTI MATRICE -->
+            <div class="matrice-toolbar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 12px 14px; border-radius: var(--radius-md); margin-bottom: 14px;">
+              <div>
+                <div style="font-size: 13px; font-weight: 800; color: #166534; display: flex; align-items: center; gap: 6px;">
+                  <span>📋 Tabella di Valutazione Interattiva</span>
+                  <span id="badge-griglia-livello" class="badge badge-info" style="font-size: 10px;">Tartarughe Marine</span>
+                </div>
+                <div id="gruppo-live-summary" style="font-size: 11px; color: #15803d; margin-top: 2px;">
+                  0 allievi in corsia · 0 Idonei · 0 Da consolidare
+                </div>
+              </div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button type="button" id="btn-tutti-promossi" class="btn btn-sm btn-outline" style="background: white; border-color: #86efac; color: #166534;" title="Spunta tutte le prove per tutti i bambini">
+                  ✨ Promuovi Tutti (100%)
+                </button>
+                <button type="button" id="btn-azzera-griglia" class="btn btn-sm btn-outline" style="background: white;" title="Deseleziona tutte le caselle">
+                  🔄 Azzera Tutte
+                </button>
+              </div>
+            </div>
+
+            <!-- WRAPPER TABELLA SCROLLABILE -->
+            <div class="matrice-table-responsive" style="margin-bottom: 16px;">
+              <table class="matrice-table" id="matrice-valutazioni-table">
+                <!-- INTESTAZIONE E CORPO GENERATI VIA JS -->
+              </table>
+            </div>
+
+            <!-- AGGIUNTA RAPIDA BAMBINO EXTRA -->
+            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 16px; background: var(--surface-alt); padding: 8px 12px; border-radius: var(--radius-sm); border: 1px dashed var(--border);">
+              <span style="font-size: 12px; font-weight: 700; color: var(--text-muted);">➕ Aggiungi un allievo mancante alla corsia:</span>
+              <input type="text" id="input-aggiungi-bambino" class="form-control form-control-sm" placeholder="Nome Cognome" style="max-width: 240px;">
+              <button type="button" id="btn-aggiungi-bambino" class="btn btn-light btn-sm">Aggiungi</button>
+            </div>
+
+            <!-- NOTE GENERALI DI SESSIONE -->
+            <div class="form-group" style="margin-bottom: 16px;">
+              <label class="form-label" for="gruppo-note-generali">Note generali della corsia / lezione (opzionale):</label>
+              <input type="text" id="gruppo-note-generali" class="form-control" placeholder="es. Ottima attenzione generale, superata bene la prova apnea...">
+            </div>
+
+            <!-- AZIONE FINALE DI SALVATAGGIO -->
+            <div style="background: var(--surface-alt); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+              <div>
+                <div style="font-size: 13px; font-weight: 800; color: var(--text);">Salvataggio nel Registro Ufficiale & Cloud</div>
+                <div style="font-size: 11px; color: var(--text-muted);">Tutti gli allievi verranno registrati individualmente e sincronizzati su Google Sheets</div>
+              </div>
+              <div style="display: flex; gap: 8px;">
+                <button type="button" id="btn-annulla-sessione" class="btn btn-outline">Annulla</button>
+                <button type="button" id="btn-salva-sessione-gruppo" class="btn btn-primary" style="font-weight: 800; padding: 10px 20px;">
+                  💾 Salva Valutazioni Corsia
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SOTTO-SCHEDA 3: NUOVA VALUTAZIONE ALLIEVO SINGOLO -->
       <div id="subtab-valuta" class="subtab-content hidden">
         <div class="eval-form-card">
-          <h3 style="font-size: 16px; font-weight: 800; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-            📝 Registra Prova Brevetto Allievo
-          </h3>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <h3 style="font-size: 16px; font-weight: 800; margin: 0; display: flex; align-items: center; gap: 8px;">
+              📝 Registra Prova Brevetto Allievo Singolo
+            </h3>
+            <button type="button" class="btn btn-light btn-sm" id="btn-switch-to-gruppo" style="font-size: 11px;">
+              👥 Passa a Valutazione Corsia (Multi-Bambini)
+            </button>
+          </div>
 
           <form id="form-valuta-allievo">
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
@@ -316,64 +455,94 @@
         </div>
       </div>
 
-      <!-- SOTTO-SCHEDA 3: STORICO & STATISTICHE BREVETTI -->
+      <!-- SOTTO-SCHEDA 3: STORICO & STATISTICHE BREVETTI (RISERVATO COORDINATORE) -->
       <div id="subtab-stats" class="subtab-content hidden">
-        <!-- KPI COUNTERS -->
-        <div class="eval-kpi-grid">
-          <div class="eval-kpi-card">
-            <div class="eval-kpi-val" id="stat-total-evals">0</div>
-            <div class="eval-kpi-title">Allievi Valutati</div>
-          </div>
-          <div class="eval-kpi-card">
-            <div class="eval-kpi-val" id="stat-pass-rate" style="color: #059669;">0%</div>
-            <div class="eval-kpi-title">Tasso Idoneità</div>
-          </div>
-          <div class="eval-kpi-card">
-            <div class="eval-kpi-val" id="stat-total-passed" style="color: #059669;">0</div>
-            <div class="eval-kpi-title">Brevetti Conseguite</div>
-          </div>
-          <div class="eval-kpi-card">
-            <div class="eval-kpi-val" id="stat-total-review" style="color: #d97706;">0</div>
-            <div class="eval-kpi-title">Da Rivedere</div>
-          </div>
+        <!-- AVVISO ACCESSO BLOCCATO PER NON-COORDINATORI -->
+        <div id="coord-stats-locked-message" class="hidden" style="padding: 40px 20px; text-align: center; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);">
+          <div style="font-size: 40px; margin-bottom: 12px;">🔒</div>
+          <h3 style="font-size: 17px; font-weight: 800; color: var(--text); margin-bottom: 6px;">Sezione Riservata al Coordinatore</h3>
+          <p style="font-size: 13px; color: var(--text-muted); max-width: 420px; margin: 0 auto 16px;">
+            L'accesso ai resoconti analitici, tasso di superamento prove per istruttore e statistiche generali è riservato esclusivamente a Luca.
+          </p>
         </div>
 
-        <!-- SELEZIONE FILTRO LIVELLO STATISTICHE -->
-        <div class="chips-row" style="margin-bottom: 14px;">
-          <button type="button" class="chip active" data-stat-filter="all">Tutti i Livelli</button>
-          <button type="button" class="chip" data-stat-filter="liv_tarta">🐢 Tartarughe Marine</button>
-          <button type="button" class="chip" data-stat-filter="liv_delf">🐬 Delfini</button>
-          <button type="button" class="chip" data-stat-filter="liv_2corsia">🏊 2 Corsia</button>
-        </div>
-
-        <!-- CLASSIFICA PROVE MENO SUPERATE (ANALISI CRITICITÀ) -->
-        <div class="weakness-card">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
-            <div>
-              <h3 style="font-size: 15px; font-weight: 800; color: var(--text);">
-                📊 Analisi Prove Più Difficili (Criticità Vasca)
-              </h3>
-              <p style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
-                Evidenzia le prove con tasso di superamento più basso per orientare gli esercizi delle prossime lezioni.
-              </p>
+        <div id="coord-stats-content">
+          <!-- KPI COUNTERS -->
+          <div class="eval-kpi-grid">
+            <div class="eval-kpi-card">
+              <div class="eval-kpi-val" id="stat-total-evals">0</div>
+              <div class="eval-kpi-title">Allievi Valutati</div>
+            </div>
+            <div class="eval-kpi-card">
+              <div class="eval-kpi-val" id="stat-pass-rate" style="color: #059669;">0%</div>
+              <div class="eval-kpi-title">Tasso Idoneità</div>
+            </div>
+            <div class="eval-kpi-card">
+              <div class="eval-kpi-val" id="stat-total-passed" style="color: #059669;">0</div>
+              <div class="eval-kpi-title">Brevetti Conseguite</div>
+            </div>
+            <div class="eval-kpi-card">
+              <div class="eval-kpi-val" id="stat-total-review" style="color: #d97706;">0</div>
+              <div class="eval-kpi-title">Da Rivedere</div>
             </div>
           </div>
-          <div id="weakness-chart-list">
-            <div style="font-size: 13px; color: var(--text-muted); text-align: center; padding: 20px 0;">
-              Nessuna valutazione ancora registrata nel cloud. Valuta gli allievi nella scheda "Valuta Allievo" per visualizzare le statistiche!
+
+          <!-- SELEZIONE FILTRO LIVELLO STATISTICHE -->
+          <div class="chips-row" style="margin-bottom: 14px;">
+            <button type="button" class="chip active" data-stat-filter="all">Tutti i Livelli</button>
+            <button type="button" class="chip" data-stat-filter="liv_tarta">🐢 Tartarughe Marine</button>
+            <button type="button" class="chip" data-stat-filter="liv_delf">🐬 Delfini</button>
+            <button type="button" class="chip" data-stat-filter="liv_2corsia">🏊 2 Corsia</button>
+          </div>
+
+          <!-- RESOCONTO SUPERAMENTO PROVE PER OGNI ISTRUTTORE -->
+          <div class="weakness-card" style="margin-bottom: 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;">
+              <div>
+                <div class="section-pill-tag">👑 Riservato Coordinatore</div>
+                <h3 style="font-size: 15px; font-weight: 800; color: var(--text); margin-top: 4px;">
+                  👥 Resoconto Superamento Prove per Istruttore
+                </h3>
+                <p style="font-size: 12px; color: var(--text-muted); margin: 0;">
+                  Monitoraggio del volume esami, tasso di idoneità allievi e percentuale prove superate per ciascun istruttore.
+                </p>
+              </div>
+              <span id="coord-instructors-count-badge" class="badge badge-info" style="font-size: 11px;">0 istruttori attivi</span>
+            </div>
+            <div id="instructor-eval-summary-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px;">
+              <!-- GENERATO DINAMICAMENTE DA JS -->
             </div>
           </div>
-        </div>
 
-        <!-- REGISTRO CRONOLOGICO VALUTAZIONI ALLIEVI -->
-        <div class="controls-card" style="margin-bottom: 14px;">
-          <div class="search-input-wrap">
-            <span class="search-icon">🔍</span>
-            <input type="text" id="stat-search-student" placeholder="Cerca allievo nel registro o filtra per esaminatore...">
+          <!-- CLASSIFICA PROVE MENO SUPERATE (ANALISI CRITICITÀ) -->
+          <div class="weakness-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+              <div>
+                <h3 style="font-size: 15px; font-weight: 800; color: var(--text);">
+                  📊 Analisi Prove Più Difficili (Criticità Vasca)
+                </h3>
+                <p style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
+                  Evidenzia le prove con tasso di superamento più basso per orientare gli esercizi delle prossime lezioni.
+                </p>
+              </div>
+            </div>
+            <div id="weakness-chart-list">
+              <div style="font-size: 13px; color: var(--text-muted); text-align: center; padding: 20px 0;">
+                Nessuna valutazione ancora registrata nel cloud. Valuta gli allievi nella scheda "Valuta Allievo" per visualizzare le statistiche!
+              </div>
+            </div>
           </div>
-        </div>
 
-        <div id="eval-history-list" class="cards-list"></div>
+          <!-- REGISTRO CRONOLOGICO VALUTAZIONI ALLIEVI -->
+          <div class="controls-card" style="margin-bottom: 14px;">
+            <div class="search-input-wrap">
+              <span class="search-icon">🔍</span>
+              <input type="text" id="stat-search-student" placeholder="Cerca allievo nel registro o filtra per esaminatore...">
+            </div>
+          </div>
+
+          <div id="eval-history-list" class="cards-list"></div>
+        </div>
       </div>
     </section>
 
@@ -711,7 +880,7 @@
   </div>
 
   <!-- SCRIPT APPLICATIVO -->
-  <script src="app.js?v=20261124_week_planning"></script>
+  <script src="app.js?v=20261201_valuta_corsia"></script>
 </body>
 
 </html>

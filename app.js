@@ -55,6 +55,12 @@
     },
     profiles: {},
     valutazioni: [],
+    gruppoCorsia: {
+      livelloId: 'liv_tarta',
+      livelloNome: '',
+      tests: [],
+      allievi: []
+    },
     activeSubtabBrevetti: 'subtab-schede',
     statFilterLevel: 'all',
     statSearchStudent: '',
@@ -447,13 +453,51 @@
     state.user.isLoggedIn = savedLoggedIn === 'true' && Boolean(state.user.name);
   }
 
+  function normalizeValutazione(ev) {
+    if (!ev || typeof ev !== 'object') return ev;
+    const student = ev.student || ev.allievo || 'Allievo';
+    const levelId = ev.levelId || ev.livelloId || '';
+    const levelName = ev.levelName || ev.livelloNome || levelId;
+    const evaluator = ev.evaluator || ev.instructor || 'Istruttore';
+    const passedCount = ev.passedCount !== undefined ? Number(ev.passedCount) : Number(ev.passedTests || 0);
+    const totalCount = ev.totalCount !== undefined ? Number(ev.totalCount) : Number(ev.totalTests || 0);
+    const percentage = ev.percentage !== undefined ? Number(ev.percentage) : (totalCount > 0 ? Math.round((passedCount / totalCount) * 100) : 0);
+    const outcome = ev.outcome || ev.esito || (percentage >= 75 ? 'IDONEO' : 'DA CONSOLIDARE');
+    let details = ev.details !== undefined ? ev.details : ev.checkedTests;
+    if (typeof details === 'string') {
+      try { details = JSON.parse(details); } catch (e) { details = []; }
+    }
+    if (!Array.isArray(details)) details = [];
+    return {
+      ...ev,
+      student,
+      allievo: student,
+      levelId,
+      livelloId: levelId,
+      levelName,
+      livelloNome: levelName,
+      evaluator,
+      instructor: evaluator,
+      passedCount,
+      passedTests: passedCount,
+      totalCount,
+      totalTests: totalCount,
+      percentage,
+      outcome,
+      esito: outcome,
+      details,
+      checkedTests: details,
+      notes: ev.notes || ''
+    };
+  }
+
   function loadLocalData() {
     try {
       const storedProfiles = localStorage.getItem('dinamica_profiles');
       state.profiles = storedProfiles ? JSON.parse(storedProfiles) : {};
 
       const storedVal = localStorage.getItem('dinamica_valutazioni');
-      state.valutazioni = storedVal ? JSON.parse(storedVal) : [];
+      state.valutazioni = storedVal ? JSON.parse(storedVal).map(normalizeValutazione) : [];
 
       const storedFb = localStorage.getItem('dinamica_feedbacks');
       state.feedbacks = storedFb ? JSON.parse(storedFb) : [];
@@ -659,7 +703,7 @@
           state.profiles = { ...state.profiles, ...data.profili };
         }
         if (Array.isArray(data.valutazioni)) {
-          state.valutazioni = data.valutazioni;
+          state.valutazioni = data.valutazioni.map(normalizeValutazione);
         }
         if (Array.isArray(data.sostituzioni)) {
           state.sostituzioni = data.sostituzioni;
@@ -681,7 +725,7 @@
     }
   }
 
-  async function postToGoogleSheets(payload) {
+  async function postToGoogleSheets(payload, skipSync = false) {
     if (!state.config.apiUrl) return false;
     try {
       updateSyncBadge('syncing', 'Invio dati...');
@@ -691,7 +735,9 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      setTimeout(() => syncWithGoogleSheets(true), 1200);
+      if (!skipSync) {
+        setTimeout(() => syncWithGoogleSheets(true), 1200);
+      }
       return true;
     } catch (err) {
       console.error('Errore post Google Apps Script:', err);
@@ -766,6 +812,24 @@
       coordSection.style.display = isLuca ? 'block' : 'none';
     }
 
+    // La sotto-scheda Storico & Statistiche e Resoconto Prove è visibile ESCLUSIVAMENTE al Coordinatore (Luca)
+    const statsPill = document.querySelector('.sub-nav-pill[data-subtab="subtab-stats"]');
+    if (statsPill) {
+      statsPill.style.display = (isLuca && state.user.isCoordinator) ? 'inline-flex' : 'none';
+    }
+
+    const coordStatsContent = document.getElementById('coord-stats-content');
+    const coordStatsLocked = document.getElementById('coord-stats-locked-message');
+    if (coordStatsContent && coordStatsLocked) {
+      const allowed = isLuca && state.user.isCoordinator;
+      coordStatsContent.classList.toggle('hidden', !allowed);
+      coordStatsLocked.classList.toggle('hidden', allowed);
+      if (!allowed && state.activeSubtabBrevetti === 'subtab-stats') {
+        const schedeTab = document.querySelector('.sub-nav-pill[data-subtab="subtab-schede"]');
+        if (schedeTab) schedeTab.click();
+      }
+    }
+
     const userName = state.user.name || 'Accedi';
     const initial = (state.user.name || '?').charAt(0).toUpperCase();
     const avatarGradient = getInstructorColor(state.user.name);
@@ -816,6 +880,17 @@
     const evalName = document.getElementById('valuta-evaluator-name');
     if (evalName) {
       evalName.textContent = state.user.name || 'Istruttore';
+    }
+
+    // Modal Brevetto Corsia (Gruppo) esaminatore
+    const grpAvatar = document.getElementById('gruppo-evaluator-avatar');
+    if (grpAvatar) {
+      grpAvatar.textContent = initial;
+      grpAvatar.style.background = avatarGradient;
+    }
+    const grpName = document.getElementById('gruppo-evaluator-name');
+    if (grpName) {
+      grpName.textContent = state.user.name || 'Istruttore';
     }
 
     // Settings modal
@@ -1344,13 +1419,456 @@
         });
 
         state.activeSubtabBrevetti = target;
-        if (target === 'subtab-valuta') {
+        if (target === 'subtab-valuta-gruppo') {
+          initGruppoEvaluationForm();
+        } else if (target === 'subtab-valuta') {
           initEvaluationForm();
         } else if (target === 'subtab-stats') {
+          const isLuca = (state.user.name || '').trim().toLowerCase() === 'luca';
+          if (!isLuca || !state.user.isCoordinator) {
+            showToast('🔒 La sezione Statistiche e Resoconto è riservata al Coordinatore Staff.', true);
+            const schedeTab = document.querySelector('.sub-nav-pill[data-subtab="subtab-schede"]');
+            if (schedeTab) schedeTab.click();
+            return;
+          }
           renderBrevettiStats();
         }
       });
     });
+  }
+
+  // --- VALUTAZIONE DI GRUPPO / CORSIA (MATRICE INTERATTIVA) ---
+  function initGruppoEvaluationForm() {
+    const dataInput = document.getElementById('gruppo-data');
+    if (dataInput && !dataInput.value) {
+      dataInput.value = getTodayIsoDate();
+    }
+
+    // Avatar esaminatore
+    const initial = (state.user.name || 'I').charAt(0).toUpperCase();
+    const avatarGradient = getInstructorColor(state.user.name);
+    const grpAvatar = document.getElementById('gruppo-evaluator-avatar');
+    if (grpAvatar) {
+      grpAvatar.textContent = initial;
+      grpAvatar.style.background = avatarGradient;
+    }
+    const grpName = document.getElementById('gruppo-evaluator-name');
+    if (grpName) {
+      grpName.textContent = state.user.name || 'Istruttore';
+    }
+
+    // Se ci sono già allievi inseriti nella sessione corrente, mostra la tabella
+    if (state.gruppoCorsia.allievi && state.gruppoCorsia.allievi.length > 0) {
+      renderGruppoTable();
+    }
+  }
+
+  function parseStudentNames(text) {
+    if (!text || typeof text !== 'string') return [];
+    const lines = text.split(/[\n,;]+/);
+    const names = [];
+    const seen = new Set();
+
+    lines.forEach(raw => {
+      let clean = raw.trim();
+      if (!clean) return;
+      // Rimuove elenchi puntati o numerati (es. "1.", "1)", "-", "•")
+      clean = clean.replace(/^[\d\.\)\-\*•\s]+/, '').trim();
+      if (clean.length > 1) {
+        const lower = clean.toLowerCase();
+        if (!seen.has(lower)) {
+          seen.add(lower);
+          names.push(clean);
+        }
+      }
+    });
+    return names;
+  }
+
+  function generateGruppoGriglia() {
+    const nomiInput = document.getElementById('gruppo-nomi-input');
+    const rawText = nomiInput ? nomiInput.value : '';
+    const names = parseStudentNames(rawText);
+
+    if (names.length === 0) {
+      showToast('⚠️ Inserisci almeno un nome di allievo prima di generare la griglia.', true);
+      nomiInput?.focus();
+      return;
+    }
+
+    const selectLivello = document.getElementById('gruppo-livello-select');
+    const livelloId = selectLivello ? selectLivello.value : 'liv_tarta';
+    const currentBrevetto = state.brevetti.find(b => b.id === livelloId) || DEFAULT_DATA.brevetti.find(b => b.id === livelloId);
+
+    if (!currentBrevetto) {
+      showToast('⚠️ Scheda brevetto non trovata.', true);
+      return;
+    }
+
+    let techTests = Array.isArray(currentBrevetto.technicalTests) ? currentBrevetto.technicalTests : (currentBrevetto.technicalTests || '').split('\n').filter(Boolean);
+    let safetyTests = Array.isArray(currentBrevetto.safetyTests) ? currentBrevetto.safetyTests : (currentBrevetto.safetyTests || '').split('\n').filter(Boolean);
+
+    const tests = [];
+    techTests.forEach(t => {
+      const clean = t.trim();
+      if (clean) tests.push({ name: clean, type: 'tech' });
+    });
+    safetyTests.forEach(s => {
+      const clean = s.trim();
+      if (clean) tests.push({ name: clean, type: 'safety' });
+    });
+
+    const allievi = names.map((name, idx) => ({
+      id: 'stud_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substr(2, 4),
+      name: name,
+      notes: '',
+      checks: {}
+    }));
+
+    state.gruppoCorsia = {
+      livelloId: livelloId,
+      livelloNome: currentBrevetto.name || livelloId,
+      tests: tests,
+      allievi: allievi
+    };
+
+    const container = document.getElementById('gruppo-griglia-container');
+    if (container) container.classList.remove('hidden');
+
+    const badgeLivello = document.getElementById('badge-griglia-livello');
+    if (badgeLivello) {
+      badgeLivello.textContent = currentBrevetto.name || livelloId;
+    }
+
+    renderGruppoTable();
+    showToast(`✓ Griglia creata per ${names.length} allievi! Tocca le caselle per valutarli.`);
+
+    // Scroll verso la tabella per comodità
+    setTimeout(() => {
+      container?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+  }
+
+  function renderGruppoTable() {
+    const table = document.getElementById('matrice-valutazioni-table');
+    if (!table) return;
+
+    const { tests, allievi } = state.gruppoCorsia;
+    if (!tests || !allievi || allievi.length === 0) {
+      table.innerHTML = '<tbody><tr><td style="padding:20px; color:var(--text-muted);">Nessun allievo nella corsia corrente.</td></tr></tbody>';
+      return;
+    }
+
+    // THEAD
+    let headHtml = '<thead><tr>';
+    headHtml += '<th class="matrice-col-student">Allievo / Corsia</th>';
+    tests.forEach((t, colIdx) => {
+      const typeLabel = t.type === 'tech' ? '⚙️ Tecnica' : '🛡️ Sicurezza';
+      headHtml += `
+        <th class="matrice-th-test">
+          <span class="matrice-test-badge ${t.type}">${typeLabel}</span>
+          <div class="matrice-test-title" title="${escapeHtml(t.name)}">${colIdx + 1}. ${escapeHtml(t.name)}</div>
+          <button type="button" class="matrice-btn-col-all" data-col-idx="${colIdx}" title="Spunta / Deseleziona per tutti">✓ Tutti</button>
+        </th>
+      `;
+    });
+    headHtml += '<th class="matrice-col-outcome">Esito (% Superate)</th>';
+    headHtml += '<th class="matrice-col-actions">Azioni Rapide</th>';
+    headHtml += '</tr></thead>';
+
+    // TBODY
+    let bodyHtml = '<tbody>';
+    allievi.forEach((stud, sIdx) => {
+      const passedCount = tests.filter(t => !!stud.checks[t.name]).length;
+      const totalCount = tests.length;
+      const pct = totalCount > 0 ? Math.round((passedCount / totalCount) * 100) : 0;
+      const isPassed = pct >= 75;
+
+      bodyHtml += `<tr data-stud-id="${stud.id}">`;
+      // Colonna allievo sticky
+      bodyHtml += `
+        <td class="matrice-col-student">
+          <div class="matrice-student-cell">
+            <span class="matrice-student-num">${sIdx + 1}.</span>
+            <div style="overflow: hidden; flex: 1;">
+              <div class="matrice-student-name" title="${escapeHtml(stud.name)}">👤 ${escapeHtml(stud.name)}</div>
+              ${stud.notes ? `<div class="matrice-note-preview" title="${escapeHtml(stud.notes)}">📝 ${escapeHtml(stud.notes)}</div>` : ''}
+            </div>
+          </div>
+        </td>
+      `;
+
+      // Colonne prove
+      tests.forEach((t, tIdx) => {
+        const isChecked = !!stud.checks[t.name];
+        bodyHtml += `
+          <td class="matrice-cell-check" data-stud-id="${stud.id}" data-test-idx="${tIdx}" title="Tocca per segnare superata/non superata">
+            <div class="matrice-checkbox-custom ${isChecked ? 'checked' : ''}" data-stud-id="${stud.id}" data-test-idx="${tIdx}">${isChecked ? '✓' : ''}</div>
+          </td>
+        `;
+      });
+
+      // Colonna Esito
+      bodyHtml += `
+        <td class="matrice-col-outcome" data-cell="outcome">
+          <div class="matrice-score-text">${passedCount} / ${totalCount} (${pct}%)</div>
+          <span class="badge ${isPassed ? 'badge-positive' : 'badge-critic'}" style="font-size: 10px;">${isPassed ? '✓ IDONEO' : '⚠️ RIVEDERE'}</span>
+        </td>
+      `;
+
+      // Colonna Azioni
+      bodyHtml += `
+        <td class="matrice-col-actions">
+          <div class="matrice-row-actions">
+            <button type="button" class="matrice-btn-row-action pass-all" data-action="pass-student" data-stud-id="${stud.id}" title="Spunta tutte le prove per questo allievo">✓ 100%</button>
+            <button type="button" class="matrice-btn-row-action" data-action="edit-note" data-stud-id="${stud.id}" title="Aggiungi o modifica nota">📝</button>
+            <button type="button" class="matrice-btn-remove-row" data-action="remove-student" data-stud-id="${stud.id}" title="Rimuovi dalla corsia">✕</button>
+          </div>
+        </td>
+      `;
+
+      bodyHtml += '</tr>';
+    });
+    bodyHtml += '</tbody>';
+
+    table.innerHTML = headHtml + bodyHtml;
+    updateGruppoSummary();
+  }
+
+  function updateGruppoSummary() {
+    const { tests, allievi } = state.gruppoCorsia;
+    const summaryElem = document.getElementById('gruppo-live-summary');
+    if (!summaryElem || !tests || !allievi) return;
+
+    const totalStudents = allievi.length;
+    let idonei = 0;
+    let daConsolidare = 0;
+    const totalTests = tests.length;
+
+    allievi.forEach(stud => {
+      const passedCount = tests.filter(t => !!stud.checks[t.name]).length;
+      const pct = totalTests > 0 ? Math.round((passedCount / totalTests) * 100) : 0;
+      if (pct >= 75) {
+        idonei++;
+      } else {
+        daConsolidare++;
+      }
+    });
+
+    summaryElem.innerHTML = `
+      <strong>${totalStudents} allievi</strong> in corsia · 
+      <span style="color: #15803d; font-weight: 800;">✓ ${idonei} Idonei</span> · 
+      <span style="color: #d97706; font-weight: 800;">⚠️ ${daConsolidare} Da consolidare</span>
+    `;
+  }
+
+  function toggleStudentCheck(studId, testIdx) {
+    const { allievi, tests } = state.gruppoCorsia;
+    const stud = allievi.find(s => s.id === studId);
+    const test = tests ? tests[testIdx] : null;
+    if (!stud || !test) return;
+
+    stud.checks[test.name] = !stud.checks[test.name];
+
+    // Aggiorna selettivamente la cella e l'esito della riga per performance istantanea
+    const row = document.querySelector(`tr[data-stud-id="${studId}"]`);
+    if (row) {
+      const cell = row.querySelector(`.matrice-cell-check[data-test-idx="${testIdx}"]`);
+      if (cell) {
+        const box = cell.querySelector('.matrice-checkbox-custom');
+        const isChecked = !!stud.checks[test.name];
+        if (box) {
+          box.classList.toggle('checked', isChecked);
+          box.textContent = isChecked ? '✓' : '';
+        }
+      }
+
+      // Aggiorna esito riga
+      const outcomeCell = row.querySelector('[data-cell="outcome"]');
+      if (outcomeCell && tests) {
+        const passedCount = tests.filter(t => !!stud.checks[t.name]).length;
+        const totalCount = tests.length;
+        const pct = totalCount > 0 ? Math.round((passedCount / totalCount) * 100) : 0;
+        const isPassed = pct >= 75;
+        outcomeCell.innerHTML = `
+          <div class="matrice-score-text">${passedCount} / ${totalCount} (${pct}%)</div>
+          <span class="badge ${isPassed ? 'badge-positive' : 'badge-critic'}" style="font-size: 10px;">${isPassed ? '✓ IDONEO' : '⚠️ RIVEDERE'}</span>
+        `;
+      }
+    }
+    updateGruppoSummary();
+  }
+
+  function toggleColumnAll(colIdx) {
+    const { tests, allievi } = state.gruppoCorsia;
+    if (!tests || !tests[colIdx] || !allievi || allievi.length === 0) return;
+
+    const testName = tests[colIdx].name;
+    // Se tutti hanno già superato, deseleziona; altrimenti seleziona per tutti
+    const allChecked = allievi.every(s => !!s.checks[testName]);
+    const targetState = !allChecked;
+
+    allievi.forEach(s => {
+      s.checks[testName] = targetState;
+    });
+
+    renderGruppoTable();
+    showToast(targetState ? `✓ Prova "${testName}" segnata per tutti gli allievi.` : `Spunta rimossa per "${testName}".`);
+  }
+
+  function passStudentAll(studId) {
+    const { allievi, tests } = state.gruppoCorsia;
+    const stud = allievi.find(s => s.id === studId);
+    if (!stud || !tests) return;
+
+    tests.forEach(t => {
+      stud.checks[t.name] = true;
+    });
+
+    renderGruppoTable();
+    showToast(`✓ Tutte le prove superate per ${stud.name}!`);
+  }
+
+  function editStudentNote(studId) {
+    const { allievi } = state.gruppoCorsia;
+    const stud = allievi.find(s => s.id === studId);
+    if (!stud) return;
+
+    const newNote = prompt(`Note / Feedback per ${stud.name} (es. riprovare gamba rana, ottimo scivolamento):`, stud.notes || '');
+    if (newNote !== null) {
+      stud.notes = newNote.trim();
+      renderGruppoTable();
+    }
+  }
+
+  function removeStudentFromCorsia(studId) {
+    const { allievi } = state.gruppoCorsia;
+    const stud = allievi.find(s => s.id === studId);
+    if (!stud) return;
+
+    if (confirm(`Rimuovere ${stud.name} dalla valutazione di questa corsia?`)) {
+      state.gruppoCorsia.allievi = allievi.filter(s => s.id !== studId);
+      renderGruppoTable();
+      showToast(`${stud.name} rimosso.`);
+    }
+  }
+
+  function addExtraStudent(name) {
+    const clean = (name || '').trim();
+    if (!clean) return;
+
+    const { allievi } = state.gruppoCorsia;
+    const exists = allievi.some(s => s.name.toLowerCase() === clean.toLowerCase());
+    if (exists) {
+      showToast(`⚠️ ${clean} è già presente nella corsia.`, true);
+      return;
+    }
+
+    allievi.push({
+      id: 'stud_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+      name: clean,
+      notes: '',
+      checks: {}
+    });
+
+    renderGruppoTable();
+    showToast(`✓ ${clean} aggiunto alla corsia!`);
+  }
+
+  function saveGruppoSessione() {
+    const { allievi, tests, livelloId, livelloNome } = state.gruppoCorsia;
+    if (!allievi || allievi.length === 0) {
+      showToast('⚠️ Nessun allievo da salvare.', true);
+      return;
+    }
+
+    const dateVal = document.getElementById('gruppo-data')?.value || getTodayIsoDate();
+    const laneRef = document.getElementById('gruppo-corsia-riferimento')?.value.trim() || '';
+    const generalNotes = document.getElementById('gruppo-note-generali')?.value.trim() || '';
+    const currentBrevetto = state.brevetti.find(b => b.id === livelloId) || DEFAULT_DATA.brevetti.find(b => b.id === livelloId);
+    const resolvedLevelName = currentBrevetto ? currentBrevetto.name : (livelloNome || livelloId);
+
+    const newEvals = allievi.map((stud, idx) => {
+      const details = tests.map(t => ({
+        test: t.name,
+        type: t.type,
+        passed: !!stud.checks[t.name]
+      }));
+
+      const passedCount = details.filter(d => d.passed).length;
+      const totalCount = details.length;
+      const pct = totalCount > 0 ? Math.round((passedCount / totalCount) * 100) : 0;
+      const outcome = pct >= 75 ? 'IDONEO' : 'DA CONSOLIDARE';
+
+      let combinedNotes = '';
+      if (laneRef) combinedNotes += `[${laneRef}] `;
+      if (stud.notes) combinedNotes += stud.notes;
+      if (generalNotes) combinedNotes += (stud.notes ? ' | ' : '') + generalNotes;
+
+      return {
+        id: 'eval_' + Date.now() + '_' + idx,
+        date: dateVal,
+        student: stud.name,
+        allievo: stud.name,
+        levelId: livelloId,
+        livelloId: livelloId,
+        levelName: resolvedLevelName,
+        livelloNome: resolvedLevelName,
+        evaluator: state.user.name || 'Istruttore',
+        instructor: state.user.name || 'Istruttore',
+        passedCount: passedCount,
+        passedTests: passedCount,
+        totalCount: totalCount,
+        totalTests: totalCount,
+        percentage: pct,
+        outcome: outcome,
+        esito: outcome,
+        details: details,
+        checkedTests: details,
+        notes: combinedNotes.trim()
+      };
+    });
+
+    // Inserisci in cima alle valutazioni
+    state.valutazioni.unshift(...newEvals);
+    saveLocalData();
+    renderBrevettiStats();
+    updateBadges();
+
+    // Invio al cloud Google Sheets (compatibile con lo script già pubblicato, senza duplicati)
+    (async () => {
+      for (let i = 0; i < newEvals.length; i++) {
+        await postToGoogleSheets({
+          action: 'save_valutazione_brevetto',
+          valutazione: newEvals[i]
+        }, true);
+        await new Promise(r => setTimeout(r, 120));
+      }
+      setTimeout(() => syncWithGoogleSheets(true), 1200);
+    })();
+
+    showToast(`✓ Registrate con successo le valutazioni per ${newEvals.length} allievi!`);
+
+    // Reset modulo corsia
+    state.gruppoCorsia.allievi = [];
+    const grigliaCont = document.getElementById('gruppo-griglia-container');
+    if (grigliaCont) grigliaCont.classList.add('hidden');
+    const nomiInput = document.getElementById('gruppo-nomi-input');
+    if (nomiInput) nomiInput.value = '';
+    const noteGen = document.getElementById('gruppo-note-generali');
+    if (noteGen) noteGen.value = '';
+    const contatoreNomi = document.getElementById('gruppo-contatore-nomi');
+    if (contatoreNomi) contatoreNomi.textContent = '0 allievi individuati';
+
+    // Se coordinatore passa a Storico & Statistiche, altrimenti torna allo schemario
+    const isLuca = (state.user.name || '').trim().toLowerCase() === 'luca';
+    if (isLuca && state.user.isCoordinator) {
+      const statsTab = document.querySelector('.sub-nav-pill[data-subtab="subtab-stats"]');
+      if (statsTab) statsTab.click();
+    } else {
+      const schedeTab = document.querySelector('.sub-nav-pill[data-subtab="subtab-schede"]');
+      if (schedeTab) schedeTab.click();
+    }
   }
 
   // --- COMPILAZIONE PROVA ALLIEVO (VALUTA) ---
@@ -1482,11 +2000,128 @@
     const kpiReview = document.getElementById('stat-total-review');
     if (kpiReview) kpiReview.textContent = reviewCount;
 
-    // 2. Classifica Prove Più Difficili (Prove Meno Superate)
+    // 2. Resoconto Superamento Prove per ogni Istruttore (Riservato Coordinatore)
+    renderInstructorEvalSummary(evals);
+
+    // 3. Classifica Prove Più Difficili (Prove Meno Superate)
     renderWeaknessChart(evals);
 
-    // 3. Registro Cronologico Allievi
+    // 4. Registro Cronologico Allievi
     renderEvalHistory(evals);
+  }
+
+  // --- RESOCONTO SUPERAMENTO PROVE PER OGNI ISTRUTTORE (RISERVATO COORDINATORE) ---
+  function renderInstructorEvalSummary(evals) {
+    const grid = document.getElementById('instructor-eval-summary-grid');
+    const badgeCount = document.getElementById('coord-instructors-count-badge');
+    if (!grid) return;
+
+    if (!evals || evals.length === 0) {
+      grid.innerHTML = `
+        <div style="font-size: 13px; color: var(--text-muted); text-align: center; padding: 24px 0; grid-column: 1 / -1;">
+          Nessuna valutazione registrata per il filtro corrente.
+        </div>
+      `;
+      if (badgeCount) badgeCount.textContent = '0 istruttori';
+      return;
+    }
+
+    const instrMap = new Map();
+
+    evals.forEach(ev => {
+      const name = (ev.evaluator || ev.instructor || 'Staff').trim();
+      if (!instrMap.has(name)) {
+        instrMap.set(name, {
+          name: name,
+          totalEvals: 0,
+          passedEvals: 0,
+          reviewEvals: 0,
+          totalTests: 0,
+          passedTests: 0
+        });
+      }
+
+      const item = instrMap.get(name);
+      item.totalEvals++;
+
+      const isPassed = (ev.outcome || ev.esito || '').toUpperCase().includes('IDONEO');
+      if (isPassed) {
+        item.passedEvals++;
+      } else {
+        item.reviewEvals++;
+      }
+
+      let details = [];
+      if (Array.isArray(ev.details)) {
+        details = ev.details;
+      } else if (Array.isArray(ev.checkedTests)) {
+        details = ev.checkedTests;
+      } else if (typeof ev.details === 'string') {
+        try { details = JSON.parse(ev.details); } catch (e) { details = []; }
+      }
+
+      if (details.length > 0) {
+        item.totalTests += details.length;
+        item.passedTests += details.filter(d => !!d.passed).length;
+      } else {
+        item.totalTests += (ev.totalCount || ev.totalTests || 0);
+        item.passedTests += (ev.passedCount || ev.passedTests || 0);
+      }
+    });
+
+    const instructors = Array.from(instrMap.values());
+    instructors.sort((a, b) => b.totalEvals - a.totalEvals);
+
+    if (badgeCount) {
+      badgeCount.textContent = `${instructors.length} istruttor${instructors.length === 1 ? 'e attivo' : 'i attivi'}`;
+    }
+
+    grid.innerHTML = instructors.map(instr => {
+      const passRate = instr.totalEvals > 0 ? Math.round((instr.passedEvals / instr.totalEvals) * 100) : 0;
+      const testsPct = instr.totalTests > 0 ? Math.round((instr.passedTests / instr.totalTests) * 100) : 0;
+
+      let badgeCls = 'badge-positive';
+      let barColor = '#10b981';
+      if (passRate < 60) {
+        badgeCls = 'badge-critic';
+        barColor = '#ef4444';
+      } else if (passRate < 80) {
+        badgeCls = 'badge-warning';
+        barColor = '#f59e0b';
+      }
+
+      const initial = instr.name.charAt(0).toUpperCase();
+      const color = getInstructorColor(instr.name);
+
+      return `
+        <div class="instructor-summary-card" style="background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow-sm);">
+          <div style="display: flex; align-items: center; justify-content: space-between;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="mini-avatar" style="background: ${color}; width: 28px; height: 28px; font-size: 13px;">${initial}</span>
+              <div>
+                <div style="font-weight: 800; font-size: 14px; color: var(--text);">${escapeHtml(instr.name)}</div>
+                <div style="font-size: 11px; color: var(--text-muted);">${instr.totalEvals} alliev${instr.totalEvals === 1 ? 'o' : 'i'} esaminat${instr.totalEvals === 1 ? 'o' : 'i'}</div>
+              </div>
+            </div>
+            <span class="badge ${badgeCls}" style="font-size: 11px; font-weight: 800;">${passRate}% Idonei</span>
+          </div>
+
+          <div style="width: 100%; height: 6px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin: 4px 0;">
+            <div style="width: ${passRate}%; height: 100%; background: ${barColor}; border-radius: 999px;"></div>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--text); background: var(--surface-alt); padding: 6px 10px; border-radius: 6px;">
+            <span>✓ Idonei: <strong style="color: #166534;">${instr.passedEvals}</strong></span>
+            <span>⚠️ Da rivedere: <strong style="color: #d97706;">${instr.reviewEvals}</strong></span>
+            <span>Prove superate: <strong>${testsPct}%</strong></span>
+          </div>
+
+          <button type="button" class="btn btn-light btn-sm btn-filter-instructor" data-instructor="${escapeHtml(instr.name)}" style="margin-top: 4px; font-size: 11px; width: 100%;">
+            🔍 Filtra schede di ${escapeHtml(instr.name)}
+          </button>
+        </div>
+      `;
+    }).join('');
   }
 
   function renderWeaknessChart(evals) {
@@ -2110,7 +2745,7 @@
       const pct = totalCount > 0 ? Math.round((passedCount / totalCount) * 100) : 0;
       const outcome = pct >= 75 ? 'IDONEO' : 'DA CONSOLIDARE';
 
-      const newEval = {
+      const newEval = normalizeValutazione({
         id: 'eval_' + Date.now(),
         date: dateVal,
         student: studentName,
@@ -2123,11 +2758,12 @@
         outcome: outcome,
         details: details,
         notes: notes
-      };
+      });
 
       state.valutazioni.unshift(newEval);
       saveLocalData();
       renderBrevettiStats();
+      updateBadges();
       showToast(`✓ Valutazione di ${studentName} registrata nel registro ufficiale!`);
 
       // Reset campi
@@ -2143,6 +2779,136 @@
       });
     });
 
+    // 14b. Eventi Valutazione di Gruppo / Corsia (Matrice Interattiva)
+    document.getElementById('btn-switch-to-gruppo')?.addEventListener('click', () => {
+      const tab = document.querySelector('.sub-nav-pill[data-subtab="subtab-valuta-gruppo"]');
+      if (tab) tab.click();
+    });
+
+    document.getElementById('gruppo-nomi-input')?.addEventListener('input', (e) => {
+      const names = parseStudentNames(e.target.value);
+      const countLabel = document.getElementById('gruppo-contatore-nomi');
+      if (countLabel) {
+        countLabel.textContent = `${names.length} alliev${names.length === 1 ? 'o' : 'i'} individuat${names.length === 1 ? 'o' : 'i'}`;
+      }
+    });
+
+    document.getElementById('btn-svuota-nomi')?.addEventListener('click', () => {
+      const nomiInput = document.getElementById('gruppo-nomi-input');
+      if (nomiInput) nomiInput.value = '';
+      const countLabel = document.getElementById('gruppo-contatore-nomi');
+      if (countLabel) countLabel.textContent = '0 allievi individuati';
+    });
+
+    document.getElementById('btn-genera-griglia')?.addEventListener('click', () => {
+      generateGruppoGriglia();
+    });
+
+    document.getElementById('gruppo-livello-select')?.addEventListener('change', () => {
+      // Se ci sono allievi già inseriti, aggiorna la griglia con il nuovo livello
+      if (state.gruppoCorsia.allievi && state.gruppoCorsia.allievi.length > 0) {
+        generateGruppoGriglia();
+      }
+    });
+
+    // Delegazione click sulla tabella matrice
+    const tableMatrice = document.getElementById('matrice-valutazioni-table');
+    tableMatrice?.addEventListener('click', (e) => {
+      // Click su "✓ Tutti" intestazione colonna
+      const colBtn = e.target.closest('.matrice-btn-col-all');
+      if (colBtn) {
+        const colIdx = parseInt(colBtn.getAttribute('data-col-idx'), 10);
+        if (!isNaN(colIdx)) toggleColumnAll(colIdx);
+        return;
+      }
+
+      // Click su cella o checkbox prova
+      const checkCell = e.target.closest('.matrice-cell-check');
+      if (checkCell) {
+        const studId = checkCell.getAttribute('data-stud-id');
+        const testIdxStr = checkCell.getAttribute('data-test-idx');
+        if (studId && testIdxStr !== null) {
+          toggleStudentCheck(studId, parseInt(testIdxStr, 10));
+        }
+        return;
+      }
+
+      // Click su azione riga
+      const actionBtn = e.target.closest('[data-action]');
+      if (actionBtn) {
+        const action = actionBtn.getAttribute('data-action');
+        const studId = actionBtn.getAttribute('data-stud-id');
+        if (action === 'pass-student') {
+          passStudentAll(studId);
+        } else if (action === 'edit-note') {
+          editStudentNote(studId);
+        } else if (action === 'remove-student') {
+          removeStudentFromCorsia(studId);
+        }
+      }
+    });
+
+    // Tasti rapidi globali matrice
+    document.getElementById('btn-tutti-promossi')?.addEventListener('click', () => {
+      const { allievi, tests } = state.gruppoCorsia;
+      if (!allievi || allievi.length === 0 || !tests) return;
+
+      allievi.forEach(s => {
+        tests.forEach(t => {
+          s.checks[t.name] = true;
+        });
+      });
+      renderGruppoTable();
+      showToast('✨ Tutte le prove superate per tutta la corsia!');
+    });
+
+    document.getElementById('btn-azzera-griglia')?.addEventListener('click', () => {
+      const { allievi } = state.gruppoCorsia;
+      if (!allievi || allievi.length === 0) return;
+
+      if (confirm('Vuoi azzerare tutte le caselle spuntate della griglia?')) {
+        allievi.forEach(s => {
+          s.checks = {};
+        });
+        renderGruppoTable();
+        showToast('Spunte azzerate per tutta la corsia.');
+      }
+    });
+
+    // Aggiungi allievo singolo rapido
+    document.getElementById('btn-aggiungi-bambino')?.addEventListener('click', () => {
+      const input = document.getElementById('input-aggiungi-bambino');
+      if (input && input.value.trim()) {
+        addExtraStudent(input.value.trim());
+        input.value = '';
+      }
+    });
+
+    document.getElementById('input-aggiungi-bambino')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const input = document.getElementById('input-aggiungi-bambino');
+        if (input && input.value.trim()) {
+          addExtraStudent(input.value.trim());
+          input.value = '';
+        }
+      }
+    });
+
+    // Annulla sessione
+    document.getElementById('btn-annulla-sessione')?.addEventListener('click', () => {
+      if (confirm('Vuoi annullare questa sessione di corsia?')) {
+        state.gruppoCorsia.allievi = [];
+        document.getElementById('gruppo-griglia-container')?.classList.add('hidden');
+        showToast('Sessione corsia annullata.');
+      }
+    });
+
+    // Salva sessione gruppo
+    document.getElementById('btn-salva-sessione-gruppo')?.addEventListener('click', () => {
+      saveGruppoSessione();
+    });
+
     document.querySelectorAll('.chip[data-stat-filter]').forEach(chip => {
       chip.addEventListener('click', () => {
         document.querySelectorAll('.chip[data-stat-filter]').forEach(c => c.classList.remove('active'));
@@ -2155,6 +2921,20 @@
     document.getElementById('stat-search-student')?.addEventListener('input', (e) => {
       state.statSearchStudent = e.target.value;
       renderBrevettiStats();
+    });
+
+    document.getElementById('instructor-eval-summary-grid')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.btn-filter-instructor');
+      if (btn) {
+        const instr = btn.getAttribute('data-instructor');
+        const searchInput = document.getElementById('stat-search-student');
+        if (searchInput && instr) {
+          searchInput.value = instr;
+          state.statSearchStudent = instr;
+          renderBrevettiStats();
+          document.getElementById('eval-history-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
     });
 
     document.getElementById('eval-history-list')?.addEventListener('click', (e) => {

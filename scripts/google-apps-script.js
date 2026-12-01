@@ -729,6 +729,33 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    // 8b. SALVA VALUTAZIONI IN BATCH (GRUPPO CORSIA MULTI-ALLIEVI)
+    if (action === 'save_valutazioni_batch') {
+      var sVBatch = ss.getSheetByName('ValutazioniBrevetti');
+      var batchItems = data.valutazioni || [];
+      for (var bi = 0; bi < batchItems.length; bi++) {
+        var bVal = batchItems[bi];
+        var vbId = bVal.id || ('eval_' + new Date().getTime() + '_' + bi);
+        var vbDate = bVal.date || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+        var vbAllievo = bVal.allievo || bVal.student || 'Allievo';
+        var vbLivId = bVal.livelloId || bVal.levelId || '';
+        var vbLivNome = bVal.livelloNome || bVal.levelName || '';
+        var vbInstr = bVal.instructor || bVal.evaluator || 'Istruttore';
+        var vbPass = bVal.passedTests !== undefined ? bVal.passedTests : (bVal.passedCount || 0);
+        var vbTot = bVal.totalTests !== undefined ? bVal.totalTests : (bVal.totalCount || 0);
+        var vbPct = bVal.percentage || 0;
+        var vbEsito = bVal.esito || bVal.outcome || 'Idoneo';
+        var vbDetJson = typeof bVal.checkedTests === 'string' ? bVal.checkedTests : JSON.stringify(bVal.details || bVal.checkedTests || []);
+        var vbNote = bVal.notes || '';
+
+        sVBatch.appendRow([
+          vbId, vbDate, vbAllievo, vbLivId, vbLivNome, vbInstr, vbPass, vbTot, vbPct, vbEsito, vbDetJson, vbNote
+        ]);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ success: true, action: 'saved_valutazioni_batch', count: batchItems.length }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     // 9. ELIMINA VALUTAZIONE ALLIEVO (COORDINATORE)
     if (action === 'delete_valutazione_brevetto') {
       var sVDel = ss.getSheetByName('ValutazioniBrevetti');
