@@ -329,6 +329,7 @@ function doGet(e) {
         var rn = newsRows[j];
         if (!rn[0] && !rn[2]) continue;
         if (String(rn[0]).indexOf('news_demo_') === 0 || String(rn[0]) === 'news_1' || String(rn[0]) === 'news_2' || String(rn[0]) === 'news_3') continue;
+        if (String(rn[5] || '').toLowerCase() === 'deleted' || String(rn[2] || '') === '__DELETED__') continue;
         var ndt = rn[1] instanceof Date ? Utilities.formatDate(rn[1], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(rn[1] || '');
 
         newsList.push({
@@ -625,13 +626,16 @@ function doPost(e) {
     // 4b. ELIMINA NEWS (COORDINATORE)
     if (action === 'delete_news') {
       var sNwDel = ss.getSheetByName('News');
-      var delNwId = data.id;
-      var rowsNwD = sNwDel.getDataRange().getValues();
-      for (var nd = 1; nd < rowsNwD.length; nd++) {
-        if (String(rowsNwD[nd][0]) === String(delNwId)) {
-          sNwDel.deleteRow(nd + 1);
-          return ContentService.createTextOutput(JSON.stringify({ success: true, action: 'deleted_news' }))
-            .setMimeType(ContentService.MimeType.JSON);
+      if (sNwDel) {
+        var delNwId = String(data.id || '').trim();
+        var rowsNwD = sNwDel.getDataRange().getValues();
+        for (var nd = 1; nd < rowsNwD.length; nd++) {
+          var rowNwId = String(rowsNwD[nd][0] || ('news_' + nd)).trim();
+          if (rowNwId === delNwId) {
+            sNwDel.deleteRow(nd + 1);
+            return ContentService.createTextOutput(JSON.stringify({ success: true, action: 'deleted_news' }))
+              .setMimeType(ContentService.MimeType.JSON);
+          }
         }
       }
       return ContentService.createTextOutput(JSON.stringify({ success: false, message: 'Elemento non trovato' }))
@@ -759,15 +763,19 @@ function doPost(e) {
     // 9. ELIMINA VALUTAZIONE ALLIEVO (COORDINATORE)
     if (action === 'delete_valutazione_brevetto') {
       var sVDel = ss.getSheetByName('ValutazioniBrevetti');
-      var delVId = data.id;
-      var vr = sVDel.getDataRange().getValues();
-      for (var vi = 1; vi < vr.length; vi++) {
-        if (String(vr[vi][0]) === String(delVId)) {
-          sVDel.deleteRow(vi + 1);
-          return ContentService.createTextOutput(JSON.stringify({ success: true, action: 'deleted_valutazione' }))
-            .setMimeType(ContentService.MimeType.JSON);
+      if (sVDel) {
+        var delVId = String(data.id || '').trim();
+        var vr = sVDel.getDataRange().getValues();
+        for (var vi = 1; vi < vr.length; vi++) {
+          if (String(vr[vi][0] || ('eval_' + vi)).trim() === delVId) {
+            sVDel.deleteRow(vi + 1);
+            return ContentService.createTextOutput(JSON.stringify({ success: true, action: 'deleted_valutazione' }))
+              .setMimeType(ContentService.MimeType.JSON);
+          }
         }
       }
+      return ContentService.createTextOutput(JSON.stringify({ success: false, message: 'Elemento non trovato' }))
+        .setMimeType(ContentService.MimeType.JSON);
     }
 
     // 10. SALVA / AGGIORNA SOSTITUZIONE DATATA

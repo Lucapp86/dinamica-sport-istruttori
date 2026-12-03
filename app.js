@@ -80,7 +80,8 @@
     brevettoSearch: '',
     checkedEvaluations: new Set(),
     syncTimer: null,
-    isSyncing: false
+    isSyncing: false,
+    pendingWrites: 0
   };
 
   // =========================================================================
@@ -491,6 +492,18 @@
     };
   }
 
+  function isVisibleNews(n) {
+    if (!n || !n.id) return false;
+    const idStr = String(n.id);
+    if (idStr.startsWith('news_demo_') || idStr === 'news_1' || idStr === 'news_2' || idStr === 'news_3') {
+      return false;
+    }
+    if (String(n.category || '').toLowerCase() === 'deleted' || n.title === '__DELETED__') {
+      return false;
+    }
+    return true;
+  }
+
   function loadLocalData() {
     try {
       const storedProfiles = localStorage.getItem('dinamica_profiles');
@@ -512,13 +525,8 @@
 
       const storedNews = localStorage.getItem('dinamica_news');
       state.news = storedNews ? JSON.parse(storedNews) : [];
-      // Rimuovi comunicazioni di prova
-      state.news = (state.news || []).filter(n =>
-        !n.id.startsWith('news_demo_') &&
-        n.id !== 'news_1' &&
-        n.id !== 'news_2' &&
-        n.id !== 'news_3'
-      );
+      // Rimuovi comunicazioni di prova o marcate come eliminate
+      state.news = (state.news || []).filter(isVisibleNews);
 
       const storedTurni = localStorage.getItem('dinamica_turni');
       if (storedTurni) {
@@ -629,6 +637,7 @@
     }
 
     if (state.isSyncing) return;
+    if (silent && state.pendingWrites > 0) return;
     state.isSyncing = true;
     updateSyncBadge('syncing', 'Sincronizzazione...');
 
@@ -651,12 +660,7 @@
           );
         }
         if (Array.isArray(data.news)) {
-          state.news = data.news.filter(n => 
-            !n.id.startsWith('news_demo_') && 
-            n.id !== 'news_1' && 
-            n.id !== 'news_2' && 
-            n.id !== 'news_3'
-          );
+          state.news = data.news.filter(isVisibleNews);
         }
         if (Array.isArray(data.turni) && data.turni.length > 0) {
           const sheetMapById = new Map();
@@ -726,22 +730,54 @@
   }
 
   async function postToGoogleSheets(payload, skipSync = false) {
-    if (!state.config.apiUrl) return false;
+    if (!state.config.apiUrl) return { ok: true, offline: true };
+    state.pendingWrites++;
     try {
       updateSyncBadge('syncing', 'Invio dati...');
-      await fetch(state.config.apiUrl, {
+      const resp = await fetch(state.config.apiUrl, {
         method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'application/json' },
+        mode: 'cors',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(payload)
       });
-      if (!skipSync) {
-        setTimeout(() => syncWithGoogleSheets(true), 1200);
+
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch (parseErr) {
+        data = null;
       }
-      return true;
+
+      if (!resp.ok || (data && data.success === false)) {
+        updateSyncBadge('error', 'Errore salvataggio');
+        return { ok: false, data: data, status: resp.status };
+      }
+
+      updateSyncBadge('online', 'Live Sincronizzato');
+      return { ok: true, data: data };
     } catch (err) {
-      console.error('Errore post Google Apps Script:', err);
-      return false;
+      console.warn('POST CORS non riuscito, tentativo fallback no-cors:', err);
+      try {
+        await fetch(state.config.apiUrl, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload)
+        });
+        return { ok: true, opaque: true };
+      } catch (err2) {
+        console.error('Errore post Google Apps Script:', err2);
+        updateSyncBadge('error', 'Invio non riuscito');
+        return { ok: false, error: err2 };
+      }
+    } finally {
+      state.pendingWrites = Math.max(0, state.pendingWrites - 1);
+      if (!skipSync && state.pendingWrites === 0) {
+        setTimeout(() => {
+          if (state.pendingWrites === 0) syncWithGoogleSheets(true);
+        }, 1200);
+      }
     }
   }
 
@@ -1241,7 +1277,7 @@
           <div class="news-footer">
             <span>Autore: <strong>${escapeHtml(item.author || 'Direzione')}</strong></span>
             ${state.user.isCoordinator ? `
-              <button type="button" class="btn btn-outline btn-sm btn-delete-news" data-id="${item.id}" style="color: var(--danger-text); border:none; padding: 2px 6px;">
+              <button type="button" class="btn btn-outline btn-sm btn-delete-news" data-id="${escapeHtml(item.id)}" style="color: var(--danger-text); border:none; padding: 2px 6px;">
                 Elimina
               </button>
             ` : ''}
@@ -2983,17 +3019,39 @@
       postToGoogleSheets({ action: 'save_news', news: newNews });
     });
 
-    document.getElementById('news-list')?.addEventListener('click', (e) => {
+    document.getElementById('news-list')?.addEventListener('click', async (e) => {
       const delBtn = e.target.closest('.btn-delete-news');
       if (delBtn) {
         const id = delBtn.getAttribute('data-id');
         if (confirm('Vuoi rimuovere questo avviso dalla bacheca?')) {
-          state.news = state.news.filter(n => n.id !== id);
+          const targetNews = state.news.find(n => String(n.id) === String(id));
+          state.news = state.news.filter(n => String(n.id) !== String(id));
           saveLocalData();
           renderNews();
           updateBadges();
           showToast('Avviso rimosso.');
-          postToGoogleSheets({ action: 'delete_news', id: id });
+
+          const res = await postToGoogleSheets({ action: 'delete_news', id: id }, true);
+          if (res && !res.ok && res.data && res.data.message === 'Azione non riconosciuta') {
+            // Compatibilità con vecchia versione di Google Apps Script ancora pubblicata:
+            // marca l'avviso come eliminato tramite save_news così non ricompare alla sincronizzazione
+            await postToGoogleSheets({
+              action: 'save_news',
+              news: {
+                id: id,
+                date: (targetNews && targetNews.date) || getTodayIsoDate(),
+                title: '__DELETED__',
+                text: '__DELETED__',
+                author: (targetNews && targetNews.author) || 'Direzione Vasca',
+                category: 'deleted',
+                pinned: false
+              }
+            });
+          } else if (state.pendingWrites === 0) {
+            setTimeout(() => {
+              if (state.pendingWrites === 0) syncWithGoogleSheets(true);
+            }, 1200);
+          }
         }
       }
     });
